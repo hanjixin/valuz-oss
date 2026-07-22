@@ -296,9 +296,11 @@ export const automationsApi = {
     // Global list: fan out to every registered target on multi-target
     // editions, tag each automation's ``exec_origin``, and feed the origin
     // index so automation-scoped calls route to the owning backend. Zero
-    // targets (OSS) keeps the single-backend path unchanged. A project lives
-    // on exactly one backend, so groups never overlap across targets — a flat
-    // concat is the merge.
+    // targets (OSS) keeps the single-backend path unchanged. Merge groups by
+    // ``project_id``: real project groups have unique ids per backend, but
+    // Chat automations are grouped under a shared sentinel (project_id
+    // "chat") on BOTH backends — a flat concat would duplicate the section
+    // key, so their automations are combined (each row keeps its own origin).
     if (getListFanOutTargets().length === 0) {
       return fetchJson(`/v1/automations${suffix}`);
     }
@@ -316,19 +318,22 @@ export const automationsApi = {
         ),
       ),
     );
-    const merged: AutomationGroup[] = [];
+    const merged = new Map<string, AutomationGroup>();
     for (const { target, value } of outcome.values) {
       for (const g of value.groups) {
-        merged.push({
-          ...g,
-          automations: g.automations.map((a) => ({
-            ...a,
-            exec_origin: target.id,
-          })),
-        });
+        const tagged = g.automations.map((a) => ({
+          ...a,
+          exec_origin: target.id,
+        }));
+        const existing = merged.get(g.project_id);
+        if (existing) {
+          existing.automations.push(...tagged);
+        } else {
+          merged.set(g.project_id, { ...g, automations: tagged });
+        }
       }
     }
-    return { groups: merged };
+    return { groups: [...merged.values()] };
   },
 
   async listProjectTargets(): Promise<{ targets: AutomationProjectTarget[] }> {
